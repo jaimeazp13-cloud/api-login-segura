@@ -1,7 +1,7 @@
 """
 seguranca.py
 ------------
-Funções de segurança para senhas.
+Funções de segurança: hash de senha (Etapa 2) e token JWT (Etapa 3).
 
 Por que não guardar a senha direto no banco?
 Se alguém roubar o banco (vazamento de dados), teria a senha de todo mundo,
@@ -21,7 +21,12 @@ Exemplo de hash bcrypt (o salt já fica guardado dentro dele):
     $2b$12$Wq3n...  ->  "2b" = versão, "12" = custo (quanto mais, mais lento)
 """
 
+from datetime import datetime, timedelta, timezone
+
 import bcrypt
+import jwt
+
+from app.config import ALGORITMO_JWT, CHAVE_SECRETA, MINUTOS_EXPIRACAO_TOKEN
 
 
 def gerar_hash_senha(senha: str) -> str:
@@ -31,3 +36,45 @@ def gerar_hash_senha(senha: str) -> str:
     senha_bytes = senha.encode("utf-8")
     hash_bytes = bcrypt.hashpw(senha_bytes, bcrypt.gensalt())
     return hash_bytes.decode("utf-8")
+
+
+def verificar_senha(senha: str, senha_hash: str) -> bool:
+    """
+    Confere se a senha digitada no login bate com o hash salvo no banco.
+
+    Não dá para "desfazer" o hash. O que o bcrypt faz é pegar o salt que
+    está guardado dentro do hash, gerar o hash da senha digitada com esse
+    mesmo salt e comparar os dois. A comparação é feita em tempo constante,
+    para não dar pistas pelo tempo de resposta.
+    """
+    return bcrypt.checkpw(senha.encode("utf-8"), senha_hash.encode("utf-8"))
+
+
+# Hash de uma senha qualquer, usado quando o e-mail do login não existe
+# (ver o comentário na rota /login, em main.py).
+HASH_FALSO = gerar_hash_senha("senha-que-ninguem-usa-123")
+
+
+def criar_token(id_usuario: int) -> str:
+    """
+    Cria um token JWT para o usuário que acabou de fazer login.
+
+    O que é um JWT (JSON Web Token)?
+    É um texto em 3 partes separadas por ponto: cabeçalho.dados.assinatura
+    - Os dados (o "payload") NÃO são criptografados, só codificados em
+      base64. Qualquer um consegue ler, então nunca coloque senha ali.
+    - A assinatura é feita com a CHAVE_SECRETA. Se alguém mudar um único
+      caractere dos dados, a assinatura deixa de bater e o token é recusado.
+
+    Campos que colocamos no token:
+    - sub (subject): de quem é o token (o id do usuário)
+    - iat (issued at): quando foi criado
+    - exp (expiration): até quando vale
+    """
+    agora = datetime.now(timezone.utc)
+    dados = {
+        "sub": str(id_usuario),  # o padrão JWT pede que o "sub" seja texto
+        "iat": agora,
+        "exp": agora + timedelta(minutes=MINUTOS_EXPIRACAO_TOKEN),
+    }
+    return jwt.encode(dados, CHAVE_SECRETA, algorithm=ALGORITMO_JWT)

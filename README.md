@@ -8,7 +8,7 @@ API em Python (FastAPI) de cadastro e login de usuários, construída aos poucos
 
 - [x] **1. Estrutura inicial** e rota de status (`GET /`)
 - [x] **2. Cadastro** de usuários com senha protegida por hash (bcrypt) e banco SQLite
-- [ ] **3. Login** com token JWT
+- [x] **3. Login** com token JWT (chave secreta no `.env`)
 - [ ] **4. Rotas protegidas** e limite de tentativas de login (contra força bruta)
 - [ ] **5. Testes automatizados** e documentação final
 
@@ -22,7 +22,14 @@ cd api-login-segura
 python -m venv .venv
 .venv\Scripts\activate        # Windows (no Linux/Mac: source .venv/bin/activate)
 pip install -r requirements.txt
+copy .env.example .env        # Windows (no Linux/Mac: cp .env.example .env)
 uvicorn app.main:app --reload
+```
+
+Antes de rodar, troque o valor de `CHAVE_SECRETA` no `.env` por uma chave gerada com:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
 Depois abra:
@@ -35,6 +42,7 @@ Depois abra:
 |---|---|---|
 | `GET` | `/` | Mostra se a API está no ar |
 | `POST` | `/cadastro` | Cadastra um usuário (`nome`, `email`, `senha`) |
+| `POST` | `/login` | Confere `email` e `senha` e devolve um token JWT |
 
 Exemplo de cadastro:
 
@@ -46,6 +54,20 @@ curl -X POST http://127.0.0.1:8000/cadastro \
 
 Respostas: `201` cadastrado · `409` e-mail já cadastrado · `422` dados inválidos.
 
+Exemplo de login:
+
+```bash
+curl -X POST http://127.0.0.1:8000/login   -H "Content-Type: application/json"   -d '{"email": "maria@exemplo.com", "senha": "minhaSenha123"}'
+```
+
+Resposta (`200`):
+
+```json
+{"access_token": "eyJhbGciOi...", "token_type": "bearer", "expira_em_minutos": 30}
+```
+
+Se o e-mail ou a senha estiverem errados: `401` com a mensagem `E-mail ou senha incorretos.`
+
 ## Segurança aplicada
 
 - **Senha nunca é salva em texto puro**: o banco guarda só o hash **bcrypt**, que usa *salt* aleatório e é lento de propósito contra força bruta.
@@ -53,10 +75,13 @@ Respostas: `201` cadastrado · `409` e-mail já cadastrado · `422` dados invál
 - **Proteção contra SQL Injection**: todas as consultas usam parâmetros (`?`), nunca texto do usuário colado no SQL.
 - **A API não devolve a senha**: nem na resposta do cadastro, nem nas mensagens de erro.
 - **E-mail único**: garantido pelo próprio banco (`UNIQUE`).
+- **Token JWT com validade curta** (30 min por padrão), assinado com HS256.
+- **Chave secreta fora do código**: fica no `.env`, que não vai para o GitHub. A API se recusa a ligar sem uma chave de pelo menos 32 caracteres.
+- **Login sem dar pistas**: a mesma mensagem para e-mail inexistente e senha errada, e o tempo de resposta é parecido nos dois casos (a senha é conferida contra um hash falso quando o e-mail não existe). Assim não dá para descobrir quem tem conta.
 
 ## Tecnologias
 
-Python · FastAPI · Uvicorn · SQLite · bcrypt · Pydantic
+Python · FastAPI · Uvicorn · SQLite · bcrypt · Pydantic · JWT (PyJWT)
 
 ## Autor
 

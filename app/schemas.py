@@ -62,3 +62,30 @@ class UsuarioResposta(BaseModel):
     id: int
     nome: str
     email: EmailStr
+
+
+class LoginDados(BaseModel):
+    """
+    Dados que o cliente manda para fazer login.
+
+    Aqui não repetimos as regras de senha do cadastro (letra, número...).
+    No login só importa se a senha bate com a salva. Os limites de tamanho
+    servem para ninguém mandar um texto gigante só para travar a API.
+    """
+
+    email: EmailStr = Field(examples=["maria@exemplo.com"])
+    senha: str = Field(min_length=1, max_length=72, examples=["minhaSenha123"])
+
+    @field_validator("email")
+    @classmethod
+    def email_minusculo(cls, email: str) -> str:
+        """Mesmo tratamento do cadastro, para achar o usuário no banco."""
+        return email.lower()
+
+
+class TokenResposta(BaseModel):
+    """O que a API devolve quando o login dá certo."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expira_em_minutos: int

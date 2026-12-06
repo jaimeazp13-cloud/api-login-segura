@@ -10,6 +10,10 @@ pedidos pode ser um site, um app de celular ou outro sistema.
 Rotas até agora:
     GET  /          -> diz se a API está no ar (Etapa 1)
     POST /cadastro  -> cadastra um usuário novo (Etapa 2)
+    POST /login     -> confere e-mail e senha e devolve um token JWT (Etapa 3)
+
+Antes de rodar, crie o arquivo .env (copie o .env.example) com a sua
+CHAVE_SECRETA. Sem ela a API não liga (ver config.py).
 
 Para rodar (na pasta do projeto, com o ambiente virtual ativado):
     uvicorn app.main:app --reload
@@ -26,9 +30,10 @@ from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.config import MINUTOS_EXPIRACAO_TOKEN
 from app.database import conectar, criar_tabelas
-from app.schemas import UsuarioCadastro, UsuarioResposta
-from app.seguranca import gerar_hash_senha
+from app.schemas import LoginDados, TokenResposta, UsuarioCadastro, UsuarioResposta
+from app.seguranca import HASH_FALSO, criar_token, gerar_hash_senha, verificar_senha
 
 
 @asynccontextmanager
@@ -42,7 +47,7 @@ async def ciclo_de_vida(app: FastAPI):
 app = FastAPI(
     title="API de Login Segura",
     description="API de cadastro e login com boas práticas de segurança.",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=ciclo_de_vida,
 )
 
@@ -119,3 +124,40 @@ def cadastrar(dados: UsuarioCadastro):
         )
 
     return UsuarioResposta(id=novo_id, nome=dados.nome, email=dados.email)
+
+
+@app.post("/login", response_model=TokenResposta)
+def login(dados: LoginDados):
+    """
+    Faz o login: confere e-mail e senha e devolve um token JWT.
+
+    Depois do login, o cliente guarda o token e manda ele nos próximos
+    pedidos (no cabeçalho Authorization: Bearer <token>), em vez de mandar
+    a senha toda vez. As rotas protegidas que usam o token vêm na Etapa 4.
+    """
+    with conectar() as conexao:
+        usuario = conexao.execute(
+            "SELECT id, senha_hash FROM usuarios WHERE email = ?",
+            (dados.email,),
+        ).fetchone()
+
+    # Se o e-mail não existe, conferimos a senha contra um hash falso mesmo
+    # assim. Motivo: o bcrypt é lento. Se a API respondesse na hora quando o
+    # e-mail não existe e demorasse quando existe, um atacante descobriria
+    # quais e-mails têm conta só medindo o tempo de resposta.
+    senha_hash = usuario["senha_hash"] if usuario else HASH_FALSO
+    senha_correta = verificar_senha(dados.senha, senha_hash)
+
+    if usuario is None or not senha_correta:
+        # A mesma mensagem para "e-mail não existe" e "senha errada":
+        # assim a resposta não revela qual dos dois estava errado.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="E-mail ou senha incorretos.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return TokenResposta(
+        access_token=criar_token(usuario["id"]),
+        expira_em_minutos=MINUTOS_EXPIRACAO_TOKEN,
+    )

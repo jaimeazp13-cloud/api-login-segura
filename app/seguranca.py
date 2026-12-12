@@ -1,7 +1,8 @@
 """
 seguranca.py
 ------------
-Funções de segurança: hash de senha (Etapa 2) e token JWT (Etapa 3).
+Funções de segurança: hash de senha (Etapa 2), criação de token JWT
+(Etapa 3) e conferência do token (Etapa 4).
 
 Por que não guardar a senha direto no banco?
 Se alguém roubar o banco (vazamento de dados), teria a senha de todo mundo,
@@ -78,3 +79,32 @@ def criar_token(id_usuario: int) -> str:
         "exp": agora + timedelta(minutes=MINUTOS_EXPIRACAO_TOKEN),
     }
     return jwt.encode(dados, CHAVE_SECRETA, algorithm=ALGORITMO_JWT)
+
+
+def ler_token(token: str) -> int | None:
+    """
+    Confere um token JWT e devolve o id do usuário dono dele.
+
+    Devolve None se o token for inválido por QUALQUER motivo:
+    - assinatura não bate (alguém mexeu no token ou usou outra chave)
+    - token vencido (passou do "exp")
+    - texto que nem é um JWT
+    - faltando os campos obrigatórios
+
+    Detalhe importante: passamos algorithms=[ALGORITMO_JWT]. Sem isso,
+    um atacante poderia mandar um token com "alg": "none" (sem assinatura)
+    e algumas bibliotecas aceitariam. Aqui só aceitamos o algoritmo que
+    nós mesmos usamos.
+    """
+    try:
+        dados = jwt.decode(
+            token,
+            CHAVE_SECRETA,
+            algorithms=[ALGORITMO_JWT],
+            options={"require": ["exp", "iat", "sub"]},
+        )
+        return int(dados["sub"])
+    except (jwt.InvalidTokenError, ValueError):
+        # InvalidTokenError cobre assinatura errada, token vencido etc.
+        # ValueError cobre um "sub" que não é número.
+        return None

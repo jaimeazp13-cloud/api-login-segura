@@ -64,6 +64,12 @@ class UsuarioResposta(BaseModel):
     email: EmailStr
 
 
+class PerfilResposta(UsuarioResposta):
+    """O que a rota protegida /perfil devolve: os dados do usuário + data do cadastro."""
+
+    criado_em: str
+
+
 class LoginDados(BaseModel):
     """
     Dados que o cliente manda para fazer login.

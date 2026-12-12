@@ -11,6 +11,7 @@ Rotas até agora:
     GET  /          -> diz se a API está no ar (Etapa 1)
     POST /cadastro  -> cadastra um usuário novo (Etapa 2)
     POST /login     -> confere e-mail e senha e devolve um token JWT (Etapa 3)
+    GET  /perfil    -> rota protegida: só funciona com um token válido (Etapa 4)
 
 Antes de rodar, crie o arquivo .env (copie o .env.example) com a sua
 CHAVE_SECRETA. Sem ela a API não liga (ver config.py).
@@ -26,14 +27,28 @@ Depois abra no navegador:
 import sqlite3
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import MINUTOS_EXPIRACAO_TOKEN
 from app.database import conectar, criar_tabelas
-from app.schemas import LoginDados, TokenResposta, UsuarioCadastro, UsuarioResposta
-from app.seguranca import HASH_FALSO, criar_token, gerar_hash_senha, verificar_senha
+from app.limite import limpar_falhas, registrar_falha, segundos_de_bloqueio
+from app.schemas import (
+    LoginDados,
+    PerfilResposta,
+    TokenResposta,
+    UsuarioCadastro,
+    UsuarioResposta,
+)
+from app.seguranca import (
+    HASH_FALSO,
+    criar_token,
+    gerar_hash_senha,
+    ler_token,
+    verificar_senha,
+)
 
 
 @asynccontextmanager
@@ -47,7 +62,7 @@ async def ciclo_de_vida(app: FastAPI):
 app = FastAPI(
     title="API de Login Segura",
     description="API de cadastro e login com boas práticas de segurança.",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=ciclo_de_vida,
 )
 
@@ -133,8 +148,21 @@ def login(dados: LoginDados):
 
     Depois do login, o cliente guarda o token e manda ele nos próximos
     pedidos (no cabeçalho Authorization: Bearer <token>), em vez de mandar
-    a senha toda vez. As rotas protegidas que usam o token vêm na Etapa 4.
+    a senha toda vez (ver a rota /perfil).
+
+    Proteção contra força bruta (Etapa 4): depois de 5 erros seguidos no
+    mesmo e-mail, ele fica bloqueado por 15 minutos (ver limite.py).
     """
+    espera = segundos_de_bloqueio(dados.email)
+    if espera > 0:
+        # 429 = Too Many Requests. O cabeçalho Retry-After diz em quantos
+        # segundos o cliente pode tentar de novo.
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Muitas tentativas de login. Tente de novo mais tarde.",
+            headers={"Retry-After": str(espera)},
+        )
+
     with conectar() as conexao:
         usuario = conexao.execute(
             "SELECT id, senha_hash FROM usuarios WHERE email = ?",
@@ -149,6 +177,10 @@ def login(dados: LoginDados):
     senha_correta = verificar_senha(dados.senha, senha_hash)
 
     if usuario is None or not senha_correta:
+        # Conta a falha mesmo quando o e-mail não existe. Se não contasse,
+        # o bloqueio só aconteceria em e-mails cadastrados, e isso revelaria
+        # quem tem conta.
+        registrar_falha(dados.email)
         # A mesma mensagem para "e-mail não existe" e "senha errada":
         # assim a resposta não revela qual dos dois estava errado.
         raise HTTPException(
@@ -157,7 +189,60 @@ def login(dados: LoginDados):
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    limpar_falhas(dados.email)
     return TokenResposta(
         access_token=criar_token(usuario["id"]),
         expira_em_minutos=MINUTOS_EXPIRACAO_TOKEN,
     )
+
+
+# HTTPBearer lê o cabeçalho "Authorization: Bearer <token>" do pedido.
+# auto_error=False: se o cabeçalho faltar, nós mesmos respondemos o 401,
+# com a mesma mensagem de um token inválido.
+esquema_bearer = HTTPBearer(auto_error=False)
+
+
+def usuario_logado(
+    credenciais: HTTPAuthorizationCredentials | None = Depends(esquema_bearer),
+) -> int:
+    """
+    "Porteiro" das rotas protegidas: devolve o id do usuário dono do token.
+
+    É usado com Depends(): o FastAPI roda esta função ANTES da rota. Se o
+    token faltar, for inválido ou estiver vencido, o pedido para aqui com
+    401 e a rota nem é executada.
+    """
+    id_usuario = ler_token(credenciais.credentials) if credenciais else None
+    if id_usuario is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token ausente, inválido ou vencido.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return id_usuario
+
+
+@app.get("/perfil", response_model=PerfilResposta)
+def perfil(id_usuario: int = Depends(usuario_logado)):
+    """
+    Rota protegida: devolve os dados de quem está logado.
+
+    Repare que o id vem do TOKEN, e não de algo que o cliente escolhe
+    (como /perfil/5). Assim ninguém consegue ver o perfil de outra pessoa
+    só trocando o número na URL (falha conhecida como IDOR).
+    """
+    with conectar() as conexao:
+        usuario = conexao.execute(
+            "SELECT id, nome, email, criado_em FROM usuarios WHERE id = ?",
+            (id_usuario,),
+        ).fetchone()
+
+    if usuario is None:
+        # O token é válido, mas a conta não existe mais (foi apagada).
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token ausente, inválido ou vencido.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return PerfilResposta(**dict(usuario))

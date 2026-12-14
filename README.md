@@ -1,8 +1,10 @@
 # 🔑 API de Login Segura
 
+[![Testes](https://github.com/jaimeazp13-cloud/api-login-segura/actions/workflows/testes.yml/badge.svg)](https://github.com/jaimeazp13-cloud/api-login-segura/actions/workflows/testes.yml)
+
 API em Python (FastAPI) de cadastro e login de usuários, construída aos poucos aplicando boas práticas de **segurança da informação**.
 
-> 🚧 Projeto em desenvolvimento — construído em etapas.
+> ✅ Projeto concluído, construído em 5 etapas (cada uma é um commit).
 
 ## Etapas
 
@@ -10,7 +12,7 @@ API em Python (FastAPI) de cadastro e login de usuários, construída aos poucos
 - [x] **2. Cadastro** de usuários com senha protegida por hash (bcrypt) e banco SQLite
 - [x] **3. Login** com token JWT (chave secreta no `.env`)
 - [x] **4. Rotas protegidas** e limite de tentativas de login (contra força bruta)
-- [ ] **5. Testes automatizados** e documentação final
+- [x] **5. Testes automatizados** (pytest + GitHub Actions) e documentação final
 
 ## Como rodar
 
@@ -35,6 +37,30 @@ python -c "import secrets; print(secrets.token_hex(32))"
 Depois abra:
 - http://127.0.0.1:8000 — status da API
 - http://127.0.0.1:8000/docs — documentação interativa gerada automaticamente
+
+## Testes
+
+São 22 testes automatizados com **pytest**, cobrindo cadastro, login, bloqueio por força bruta e a rota protegida, incluindo ataques como token adulterado, token vencido, truque do `"alg": "none"` e tentativa de SQL Injection.
+
+```bash
+pip install -r requirements-dev.txt
+pytest -v
+```
+
+Cada teste usa um banco de dados novo e temporário, então não mexe no seu `usuarios.db`. Os testes também rodam sozinhos no GitHub (**GitHub Actions**) a cada envio de código.
+
+## Estrutura
+
+```
+app/
+├── main.py        # rotas da API
+├── config.py      # lê a chave secreta do .env
+├── database.py    # conexão com o SQLite e criação da tabela
+├── schemas.py     # formatos e validação dos dados (Pydantic)
+├── seguranca.py   # hash bcrypt e token JWT
+└── limite.py      # limite de tentativas de login
+tests/             # testes automatizados (pytest)
+```
 
 ## Rotas
 
@@ -96,7 +122,7 @@ Respostas: `200` com `id`, `nome`, `email` e `criado_em` · `401` token ausente,
 
 ## Tecnologias
 
-Python · FastAPI · Uvicorn · SQLite · bcrypt · Pydantic · JWT (PyJWT)
+Python · FastAPI · Uvicorn · SQLite · bcrypt · Pydantic · JWT (PyJWT) · pytest · GitHub Actions
 
 ## Autor
 
